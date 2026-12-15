@@ -1,0 +1,27 @@
+version: 1
+required: [title, source, date, type, tags, lang, status]
+fields:
+  title:        {type: string, min_length: 1}
+  source:       {type: string, pattern: "^(https?://.+|self|unknown)$"}
+  date:         {type: date, format: "YYYY-MM-DD"}
+  type:         {type: enum, from: taxonomy.types}
+  tags:         {type: list, item: canonical_tag, min: 2, max: 8,
+                 excludes_system_tags_from_count: true}
+  lang:         {type: enum, values: [ms, en, mixed]}
+  status:       {type: enum, values: [inbox, active, reviewed, superseded, archived]}
+optional:
+  topic:            {type: string}
+  summary:          {type: string, max_length: 300, single_paragraph: true}
+  author:           {type: string}
+  captured_by:      {type: string}         # hermes | kiro | claude | omp | akmal
+  content_hash:     {type: string}         # sha256 of body, filled by indexer context
+  supersedes:       {type: path}
+  proposed_tags:    {type: list, item: string}
+  type_confidence:  {type: number, min: 0, max: 1}
+  redactions:       {type: list, item: {kind: string, placeholder: string}}
+rules:
+  - id: summary-required-when-promoted
+    when: "status in [active, reviewed]"
+    require: [summary]
+  - id: no-link-status-in-frontmatter
+    forbid: [link_status, last_checked]     # these live in _index/link-status.json

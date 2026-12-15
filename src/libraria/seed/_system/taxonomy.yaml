@@ -1,0 +1,29 @@
+# Default controlled vocabulary for libraries without _system/taxonomy.yaml.
+# Copy this file to <library>/_system/taxonomy.yaml to edit it; the audit reads
+# the library copy instead. Canonical tags are English, lowercase,
+# hyphen-separated.
+version: 1
+
+types:
+  notes:     {folder: notes,     purpose: "Standalone notes"}
+  research:  {folder: research,  purpose: "Research notes and analyses"}
+  projects:  {folder: projects,  purpose: "Project notes and working context"}
+  reference: {folder: reference, purpose: "Reference material and summaries"}
+  meetings:  {folder: meetings,  purpose: "Meeting notes and decisions"}
+  content:   {folder: content,   purpose: "Drafts, posts and content plans"}
+  archive:   {folder: archive,   purpose: "Notes kept for history only"}
+
+tags:
+  note: {description: "A general note", aliases: []}
+  idea: {description: "An idea or possibility", aliases: [ideas]}
+  todo: {description: "An action to follow up", aliases: [task, tasks]}
+  reference: {description: "Reference material", aliases: [ref, references]}
+  research: {description: "Research findings", aliases: []}
+  project: {description: "Project work", aliases: [projects]}
+  meeting: {description: "Meeting notes", aliases: [meetings]}
+  content: {description: "Content drafting or planning", aliases: []}
+  decision: {description: "A recorded decision", aliases: [decisions]}
+  archive: {description: "Kept for history", aliases: [archived]}
+  untrusted-instructions: {description: "System tag", aliases: []}
+
+system_tags: [untrusted-instructions]
