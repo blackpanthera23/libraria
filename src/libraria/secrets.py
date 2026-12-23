@@ -207,6 +207,18 @@ _GITHUB_PAT_RE = re.compile(r"(?<![\w-])github_pat_(?P<body>[A-Za-z0-9_]{50,255}
 _SLACK_RE = re.compile(r"(?<![\w-])xox[abposre]-(?P<body>[A-Za-z0-9-]{20,})(?![\w-])")
 _GOOGLE_RE = re.compile(r"(?<![\w-])AIza(?P<body>[A-Za-z0-9_-]{35})(?![\w-])")
 _TELEGRAM_RE = re.compile(r"(?<![\w:])\d{8,10}:(?P<body>[A-Za-z0-9_-]{35})(?![\w-])")
+_STRIPE_RE = re.compile(r"(?<![\w-])[sr]k_(?:live|test)_(?P<body>[A-Za-z0-9]{16,})(?![\w-])")
+_STRIPE_WEBHOOK_RE = re.compile(r"(?<![\w-])whsec_(?P<body>[A-Za-z0-9+/]{24,}=*)(?![\w-])")
+# Newer GitLab tokens are longer and end in ".<2 chars>.<checksum>" or ".<checksum>".
+_GITLAB_RE = re.compile(
+    r"(?<![\w-])glpat-(?P<body>[A-Za-z0-9_-]{20,}(?:\.[a-z0-9]{2,}){0,2})(?![\w-])"
+)
+_HUGGING_FACE_RE = re.compile(r"(?<![\w-])hf_(?P<body>[A-Za-z0-9]{30,})(?![\w-])")
+_NPM_RE = re.compile(r"(?<![\w-])npm_(?P<body>[A-Za-z0-9]{36})(?![\w-])")
+_SENDGRID_RE = re.compile(
+    r"(?<![\w-])SG\.(?P<body>[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})(?![\w-])"
+)
+_GROQ_RE = re.compile(r"(?<![\w-])gsk_(?P<body>[A-Za-z0-9]{40,})(?![\w-])")
 _META_RE = re.compile(r"(?<![A-Za-z0-9+/_-])EAA(?P<body>[A-Za-z0-9]{80,})(?![A-Za-z0-9_-])")
 
 
@@ -224,8 +236,9 @@ def _aws_check(m: re.Match[str]) -> bool:
 
 # Assignments ----------------------------------------------------------------
 
+# The label may be bold with the colon outside (**Password**: x) or inside (**Password:** x).
 _ASSIGN_TAIL = (
-    r"(?P<kq>[\"']?)[ \t]*(?P<sep>[:=])(?!=)[ \t]*(?:\*\*[ \t]*)?"
+    r"(?P<kq>[\"']|\*\*)?[ \t]*(?P<sep>[:=])(?!=)[ \t]*(?:\*\*[ \t]*)?"
     r"(?:\"(?P<dq>[^\"\r\n]*)\"|'(?P<sq>[^'\r\n]*)'|`(?P<bq>[^`\r\n]*)`"
     r"|(?P<bare>[^\s\"'`,;&<>(){}\[\]|]+))"
 )
@@ -234,8 +247,8 @@ _PASSWORD_RE = re.compile(
     + _ASSIGN_TAIL
 )
 _TOKEN_RE = re.compile(
-    r"(?<![\w.-])(?P<key>[\w.-]*?(?i:token|secret(?:[_-]?key)?|api[_-]?key|apikey"
-    r"|access[_-]?key|private[_-]?key|client[_-]?secret))" + _ASSIGN_TAIL
+    r"(?<![\w.-])(?P<key>[\w.-]*?(?i:token|secret(?:[ _-]?key)?|api[ _-]?key"
+    r"|access[ _-]?key|private[ _-]?key|client[ _-]?secret))" + _ASSIGN_TAIL
 )
 
 
@@ -429,6 +442,13 @@ RULES: tuple[_Rule, ...] = (
     _Rule("slack-token", "slack-token", _SLACK_RE, 0, _body_random(min_alnum_run=10)),
     _Rule("google-api-key", "google-api-key", _GOOGLE_RE, 0, _body_random()),
     _Rule("telegram-bot-token", "telegram-bot-token", _TELEGRAM_RE, 0, _body_random()),
+    _Rule("stripe-key", "stripe-key", _STRIPE_RE, 0, _body_random()),
+    _Rule("stripe-webhook-secret", "stripe-webhook-secret", _STRIPE_WEBHOOK_RE, 0, _body_random()),
+    _Rule("gitlab-token", "gitlab-token", _GITLAB_RE, 0, _body_random()),
+    _Rule("hugging-face-token", "hugging-face-token", _HUGGING_FACE_RE, 0, _body_random()),
+    _Rule("npm-token", "npm-token", _NPM_RE, 0, _body_random()),
+    _Rule("sendgrid-key", "sendgrid-key", _SENDGRID_RE, 0, _body_random()),
+    _Rule("groq-key", "groq-key", _GROQ_RE, 0, _body_random()),
     _Rule("meta-access-token", "meta-access-token", _META_RE, 0, _body_random()),
     _Rule("password", "url-userinfo", _URL_USERINFO_RE, "value", _userinfo_check),
     _Rule("token", "bearer-token", _BEARER_RE, "value", _bearer_check),
