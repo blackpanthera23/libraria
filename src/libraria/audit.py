@@ -552,8 +552,10 @@ def _describe_cluster(members: list[str], by_dir: dict[str, list[str]], sigs: di
                       p: _Pass, type_names: list[str], amap: dict[str, str]) -> dict[str, Any]:
     pair_sims = [jac(a, b) for a, b in itertools.combinations(members, 2)]
     shared = collections.Counter(t for d in members for t in sigs[d])
+    # Lowercased pieces of a secret would get past the exact-match _scrub.
+    secret_words = _tokens(" ".join(p.secret_values), amap)
     vocab = [t for t, k in sorted(shared.items(), key=lambda kv: (-kv[1], kv[0]))
-             if k >= max(2, math.ceil(len(members) / 2)) and len(t) >= 4][:12]
+             if k >= max(2, math.ceil(len(members) / 2)) and len(t) >= 4 and t not in secret_words][:12]
     stem_tokens = collections.Counter()
     folders = []
     votes: collections.Counter[str] = collections.Counter()
