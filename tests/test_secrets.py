@@ -47,6 +47,13 @@ TOKENS: dict[str, tuple[str, str]] = {
     "slack-token": ("slack-token", "xo" + "xb-2847561930-5820194736251-" + _rand(24)),
     "google-api-key": ("google-api-key", "AI" + "za" + _rand(35)),
     "telegram-bot-token": ("telegram-bot-token", "7284619305:" + "AA" + _rand(33)),
+    "stripe-key": ("stripe-key", "sk_" + "live_" + _rand(24)),
+    "stripe-webhook-secret": ("stripe-webhook-secret", "whsec_" + _rand(32)),
+    "gitlab-token": ("gitlab-token", "gl" + "pat-" + _rand(20)),
+    "hugging-face-token": ("hugging-face-token", "hf" + "_" + _rand(34, string.ascii_letters)),
+    "npm-token": ("npm-token", "npm" + "_" + _rand(36)),
+    "sendgrid-key": ("sendgrid-key", "S" + "G." + _rand(22) + "." + _rand(43)),
+    "groq-key": ("groq-key", "gs" + "k_" + _rand(52)),
     "meta-access-token": ("meta-access-token", "EA" + "A" + _rand(120)),
 }
 
@@ -103,7 +110,15 @@ def test_tokens_are_found_in_markdown_contexts(rule: str, template: str) -> None
     (f"apiKey: '{VALUE}'", "token"),
     (f'"client_secret": "{VALUE}"', "token"),
     (f"**API_KEY:** {VALUE}", "token"),
+    (f"**API_KEY**: {VALUE}", "token"),
+    (f"API Key: {VALUE}", "token"),
+    (f"**Secret Key**: `{VALUE}`", "token"),
     (f"- Password: {PASSWORD}", "password"),
+    (f"**Password:** {PASSWORD}", "password"),
+    (f"**Password**: {PASSWORD}", "password"),
+    ("rk_" + "test_" + _rand(24), "stripe-key"),
+    ("SENDGRID_API_KEY=" + "S" + "G." + _rand(22) + "." + _rand(43), "sendgrid-key"),
+    ("gl" + "pat-" + _rand(27) + ".01." + _rand(9, HEX), "gitlab-token"),
     (f"kata laluan: {PASSWORD}", "password"),
     ("whatsapp 60175497593", "phone"),
     ("https://wa.me/60175497593", "phone"),
@@ -136,6 +151,13 @@ def test_private_key_layouts(pem: str) -> None:
     "password = ********",
     "password: {{ password }}",
     "Password: required",
+    "**Password**: required",
+    "**API Key**: your-api-key-goes-here",
+    "The API key: see the dashboard",
+    "sk_" + "live_" + "x" * 24,
+    "whsec_" + "your" + "0" * 28,
+    "hf_hub_download and hf_transfer",
+    "npm_config_registry",
     "sk-" + "x" * 40,
     "AK" + "IAIOSFODNN7EXAMPLE",
     "sk-learn-2024-guide-for-beginners",
@@ -160,25 +182,6 @@ def test_private_key_layouts(pem: str) -> None:
 ])
 def test_lookalikes_are_not_reported(text: str) -> None:
     assert secrets.find(text) == []
-
-
-KNOWN_GAP = pytest.mark.xfail(strict=True, reason="known gap: not detected yet")
-
-
-@pytest.mark.parametrize("text", [
-    pytest.param("sk_" + "live_" + _rand(24), id="stripe-secret-key", marks=KNOWN_GAP),
-    pytest.param("whsec_" + _rand(32), id="stripe-webhook-secret", marks=KNOWN_GAP),
-    pytest.param("gl" + "pat-" + _rand(20), id="gitlab-token", marks=KNOWN_GAP),
-    pytest.param("hf" + "_" + _rand(34), id="hugging-face-token", marks=KNOWN_GAP),
-    pytest.param("npm" + "_" + _rand(36), id="npm-token", marks=KNOWN_GAP),
-    pytest.param("S" + "G." + _rand(22) + "." + _rand(43), id="sendgrid-key", marks=KNOWN_GAP),
-    pytest.param("gs" + "k_" + _rand(52), id="groq-key", marks=KNOWN_GAP),
-    pytest.param(f"**Password**: {PASSWORD}", id="bold-label-password", marks=KNOWN_GAP),
-    pytest.param(f"**API_KEY**: {VALUE}", id="bold-label-token", marks=KNOWN_GAP),
-    pytest.param(f"API Key: {VALUE}", id="api-key-with-space", marks=KNOWN_GAP),
-])
-def test_known_gaps(text: str) -> None:
-    assert secrets.find(text)
 
 
 # --------------------------------------------------------------------------- redact
