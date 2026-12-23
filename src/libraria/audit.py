@@ -344,8 +344,11 @@ def _frontmatter_section(notes: list[str], p: _Pass, schema: Any) -> dict[str, A
 
 
 def _url_section(p: _Pass) -> dict[str, Any]:
-    groups = []
+    by_key: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
     for norm, occ in p.urls.items():
+        by_key[urlnorm.duplicate_key(norm)].extend(occ)
+    groups = []
+    for norm, occ in by_key.items():
         notes = {o["path"] for o in occ}
         if len(notes) < 2:
             continue
