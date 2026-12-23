@@ -9,8 +9,9 @@ easier for an agent to use, before anything is changed:
   (`teardowns`, `ig-teardowns`, `social-teardowns`), with a suggested type.
 - **Frontmatter coverage**: which notes have complete, partial or missing
   frontmatter, per field.
-- **Duplicates**: the same URL written in different ways, and files with
-  identical content.
+- **Duplicates**: the same URL written in different ways (`http`/`https`,
+  `www.`, tracking parameters, YouTube short links), and files with identical
+  content.
 - **Broken relative links** and **stale hand-written indexes**.
 - **Secret findings and hidden instructions** (prompt-injection-looking text):
   only path, line and kind are shown; the value is never printed.

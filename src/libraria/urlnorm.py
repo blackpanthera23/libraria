@@ -17,11 +17,16 @@ A scheme-less input that starts with a host name (``github.com/x/y``,
 with only surrounding whitespace removed (and a lowercased scheme, if any).
 
 ``normalize`` is idempotent: ``normalize(normalize(u)) == normalize(u)``.
+
+``duplicate_key`` is looser and only for grouping likely duplicates in a
+report: it also ignores ``http`` vs ``https``, a leading ``www.`` and the
+different link forms of one YouTube video. Those can in theory be different
+pages, so it is never used as a stored key.
 """
 from __future__ import annotations
 
 import re
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 
 SELF = "self"
 
@@ -77,6 +82,14 @@ _BARE_HOST_RE = re.compile(
 )
 _OTHER_SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.IGNORECASE)
 
+_YOUTUBE_HOSTS = frozenset(
+    {"youtube.com", "m.youtube.com", "music.youtube.com", "youtube-nocookie.com"}
+)
+_YOUTUBE_ID_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+_YOUTUBE_PATH_RE = re.compile(r"/(?:embed|live|shorts|v)/([^/]+)")
+# Embed endpoints that happen to have the length of a video id.
+_YOUTUBE_NOT_IDS = frozenset({"videoseries", "live_stream"})
+
 
 def is_tracking_param(name: str) -> bool:
     """True when a query-parameter name is a tracking parameter."""
@@ -105,6 +118,43 @@ def normalize(url: str) -> str:
     if scheme:
         return scheme.group(1).lower() + text[scheme.end(1):]
     return text
+
+
+def duplicate_key(url: str) -> str:
+    """Return a key that likely-duplicate URLs share (see module docstring)."""
+    norm = normalize(url)
+    if not _HTTP_RE.match(norm):
+        return norm
+    try:
+        parts = urlsplit(norm)
+    except ValueError:
+        return norm
+    host = parts.netloc
+    if host.startswith("www.") and "." in host[4:]:
+        host = host[4:]
+    video = _youtube_id(host, parts.path, parts.query)
+    if video:
+        return f"https://youtube.com/watch?v={video}"
+    # With an explicit port, http and https are different services.
+    has_port = re.search(r":\d+$", host) is not None
+    scheme = parts.scheme if has_port else "https"
+    return f"{scheme}://{host}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+
+
+def _youtube_id(host: str, path: str, query: str) -> str | None:
+    """The video id of a YouTube link; None for channels, playlists and the rest."""
+    if host == "youtu.be":
+        candidate = path[1:]
+    elif host not in _YOUTUBE_HOSTS:
+        return None
+    elif path == "/watch":
+        candidate = parse_qs(query).get("v", [""])[0]
+    else:
+        m = _YOUTUBE_PATH_RE.fullmatch(path)
+        candidate = m.group(1) if m else ""
+    if candidate in _YOUTUBE_NOT_IDS or not _YOUTUBE_ID_RE.fullmatch(candidate):
+        return None
+    return candidate
 
 
 def _normalize_http(text: str) -> str:
