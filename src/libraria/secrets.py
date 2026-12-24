@@ -14,7 +14,9 @@ Rules are tuned for few false positives, because the Validator runs them over
 the whole Library: provider keys must look random (mixed character classes, no
 long runs, no placeholder words), ``password=`` / ``token=`` assignments skip
 template and placeholder values (``<token>``, ``xxx``, ``${VAR}``,
-``your-api-key``, ``os.environ[...]``), NRICs need a real month and day, card
+``your-api-key``, ``os.environ[...]``), a password in a sentence ("root password
+X", "password for the VPS is X") must hold a digit or a symbol and not be a
+date, a version or a standard such as SHA-256, NRICs need a real month and day, card
 numbers need a known brand prefix, a matching length and the Luhn check, and
 phone numbers must be Malaysian mobile or landline numbers that are not
 sequences such as ``012-345 6789``.
@@ -281,6 +283,72 @@ class _AssignRule(_Rule):
     """An assignment rule whose value group depends on the quoting that matched."""
 
 
+# Passwords in a sentence -------------------------------------------------------
+
+# "password is X", "password for the VPS is X", "Password VPS: X", "root password X".
+# The value has to hold a digit or a symbol, so that ordinary words do not match and
+# hide a value further on in the sentence ("password is now changed to X").
+_PHRASE_LABEL = r"(?i:pass(?:word|wd|phrase)|pwd|kata[ _-]?laluan)(?i:s|nya)?(?:[\"'`]|\*\*)?"
+_PHRASE_CHAR = r"[^\s\"'`<>|\u201c\u201d\u2018\u2019]"
+_PHRASE_VALUE = (
+    r"[\"'`(*\u201c\u2018]{0,3}(?=" + _PHRASE_CHAR + r"{0,63}[0-9!@#$%^*~])"
+    r"(?P<value>" + _PHRASE_CHAR + r"{6,64}(?<![.,:;?)*]))"
+    r"(?=[.,:;?)*]{0,3}(?!" + _PHRASE_CHAR + r"))"
+)
+_PASSWORD_LINKED_RE = re.compile(
+    _PHRASE_LABEL
+    + r"(?P<words>(?:[ \t]+[\w(@+&/'\u2019.-]{0,40}[\w)]){0,6}?)"
+    r"(?:(?:\*\*)?[ \t]{0,8}(?P<mark>[:=|]|->|\u2192)(?:\*\*)?[ \t]{0,8}"
+    r"|[ \t]+(?i:is|was|are|to|as|ialah|adalah|iaitu|jadi|dia|tu|ni)[ \t]+)"
+    + _PHRASE_VALUE
+)
+_PASSWORD_DIRECT_RE = re.compile(_PHRASE_LABEL + r"[ \t]+" + _PHRASE_VALUE)
+
+_STRONG_SYMBOL_RE = re.compile(r"[!@#$%^&*?+=~]")
+_CHAR_GROUP_RE = re.compile(r"[A-Za-z]+|[0-9]+|[^A-Za-z0-9]+")
+#: Values with a digit that follow the word "password" in ordinary text.
+_NOT_A_PASSWORD_RE = re.compile(
+    r"[^@\s]+@[\w-]+(?:\.[\w-]+)+"  # an e-mail address
+    r"|\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\S*|\d{1,2}[:.]\d{2}(?:am|pm)?"  # a date or time
+    r"|v?\d+(?:\.\d+)+\S*"  # a version
+    r"|(?:[\w-]+\.)+[a-z]{2,6}"  # a file or domain name
+    r"|\d+(?:[-+]\d*)?[ -]?(?:char(?:acter)?s?|digits?|bits?|bytes?|letters?|words?|days?"
+    r"|hours?|h|min(?:ute)?s?|sec(?:ond)?s?|weeks?|months?|years?|times|aksara|huruf|hari|jam"
+    r"|minit)(?:-\w+)*"  # a length or a period: 12-character, 24h
+    r"|(?:\w+-)?(?:sha|md|aes|rsa|[hre]s|pbkdf|bcrypt|scrypt|argon|oauth|wpa|base|utf|rfc|iso|cve"
+    r"|nist|tls|ssl|https?|ipv|[2m]fa)-?\d*[\w.+-]*",  # a standard: SHA-256, OAuth2
+    re.IGNORECASE,
+)
+
+
+def _phrase_check(m: re.Match[str]) -> bool:
+    """Is the value a password rather than the next word of the sentence?
+
+    Right after "password is" any mix of letters and digits counts. With other
+    words in between, or with nothing but a space, it has to look typed as a
+    password: a symbol inside, four digits, or letters and digits in turns.
+    """
+    value = m.group("value")
+    if not _plausible_value(value) or _NOT_A_PASSWORD_RE.fullmatch(value):
+        return False
+    words, mark = m.groupdict().get("words"), m.groupdict().get("mark")
+    if words == "" and mark in (":", "="):  # password-assignment decides on these
+        return False
+    if re.search(r"\w[(\[]", value):  # code: get_password2(user), row[3]
+        return False
+    symbol = _STRONG_SYMBOL_RE.search(value[:-1])
+    if "/" in value and not symbol:  # and/or, src/app2
+        return False
+    letters = any(c.isalpha() for c in value)
+    digits = sum(c.isdigit() for c in value)
+    if words == "":  # the link follows the label directly
+        return bool(digits if letters else value.isdigit()) or bool(
+            letters and re.search(r"[!@#$%^*~]", value[:-1]))
+    turns = len(_CHAR_GROUP_RE.findall(value))
+    return letters and digits > 0 and bool(
+        symbol or digits >= 4 or (turns >= 5 and _classes(value) == 3))
+
+
 _URL_USERINFO_RE = re.compile(
     r"(?<![\w.+-])[A-Za-z][A-Za-z0-9+.-]*://(?P<user>[^\s:/?#@\[\]]+):"
     r"(?P<value>[^\s/?#@\[\]]+)@(?=[^\s/?#@])"
@@ -454,6 +522,8 @@ RULES: tuple[_Rule, ...] = (
     _Rule("token", "bearer-token", _BEARER_RE, "value", _bearer_check),
     _AssignRule("password", "password-assignment", _PASSWORD_RE, "bare", _password_check),
     _AssignRule("token", "token-assignment", _TOKEN_RE, "bare", _token_check),
+    _Rule("password", "password-linked", _PASSWORD_LINKED_RE, "value", _phrase_check),
+    _Rule("password", "password-direct", _PASSWORD_DIRECT_RE, "value", _phrase_check),
     _Rule("nric", "nric", _NRIC_RE, "value", _valid_birth_date),
     _Rule("nric", "nric-labelled", _NRIC_LABELLED_RE, "value", _valid_birth_date),
     _Rule("card-number", "card-number", _CARD_RE, "value", _card_check),
