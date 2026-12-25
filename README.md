@@ -7,6 +7,8 @@ easier for an agent to use, before anything is changed:
 
 - **Folder sprawl**: folders whose notes share vocabulary or a name word
   (`teardowns`, `ig-teardowns`, `social-teardowns`), with a suggested type.
+  A folder that is already a taxonomy type, with notes of that type, keeps its
+  type and is not proposed for a merge.
 - **Frontmatter coverage**: which notes have complete, partial or missing
   frontmatter, per field.
 - **Duplicates**: the same URL written in different ways (`http`/`https`,
