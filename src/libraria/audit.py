@@ -409,15 +409,23 @@ def _alias_map(taxonomy: Any) -> dict[str, str]:
     return amap
 
 
-def _tokens(text: str, amap: dict[str, str]) -> set[str]:
-    out = set()
-    for t in _SPELL_RE.findall(text.lower()):
-        if t.isdigit():
+def _token_forms(text: str, amap: dict[str, str]) -> dict[str, str]:
+    """Match tokens (plural ``s`` cut, aliases mapped), each with the word as it was written.
+
+    The token is for matching only (``analysis`` becomes ``analysi``); a label a
+    person reads uses the written word.
+    """
+    out: dict[str, str] = {}
+    for w in _SPELL_RE.findall(text.lower()):
+        if w.isdigit():
             continue
-        if len(t) > 4 and t.endswith("s") and not t.endswith("ss"):
-            t = t[:-1]
-        out.add(amap.get(t, t))
+        t = w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w
+        out.setdefault(amap.get(t, t), w)
     return out
+
+
+def _tokens(text: str, amap: dict[str, str]) -> set[str]:
+    return set(_token_forms(text, amap))
 
 
 def _sprawl(notes: list[str], p: _Pass, taxonomy: Any, threshold: float = 0.35) -> dict[str, Any]:
@@ -461,19 +469,60 @@ def _sprawl(notes: list[str], p: _Pass, taxonomy: Any, threshold: float = 0.35) 
 
     found = []
     type_names = list(taxonomy.types)
+    type_by_folder = {td.folder.strip("/"): name for name, td in taxonomy.types.items()
+                      if isinstance(td.folder, str) and td.folder.strip("/")}
     for members in clusters:
         if len(members) < 2:
             continue
         found.append(_describe_cluster(members, by_dir, sigs, jac, p, type_names, amap))
+    found, kept_apart = _split_typed(found, type_by_folder)
     name_groups = _name_groups(by_dir, amap)
-    found.extend(_name_clusters(name_groups, found, by_dir, p, type_names))
+    named, kept_named = _split_typed(_name_clusters(name_groups, found, by_dir, p, type_names), type_by_folder)
+    found.extend(named)
+    kept_apart.extend(kept_named)
     found.sort(key=lambda c: (-len(c["folders"]), c["folders"][0]["path"]))
+    kept_apart.sort(key=lambda c: (-len(c["folders"]), c["folders"][0]["path"]))
     return {"name_groups": name_groups,
             "method": "average-link Jaccard over note-name and body words that recur in a folder "
                       f"(threshold {threshold}); folders with fewer than 2 notes are left to folder-name "
                       "grouping, where folders sharing a name word (teardowns, ig-teardowns ...) "
                       "form a name-based cluster",
-            "clusters": found, "folders_compared": len(sigs), "folders_skipped_small": len(skipped)}
+            "clusters": found, "kept_apart": kept_apart,
+            "folders_compared": len(sigs), "folders_skipped_small": len(skipped)}
+
+
+def _own_type(folder: dict[str, Any], type_by_folder: dict[str, str]) -> str | None:
+    """The taxonomy type a folder already is: the type's own folder, with most notes of that type."""
+    t = type_by_folder.get(folder["path"])
+    if t and 2 * folder["frontmatter_types"].get(t, 0) > folder["notes"]:
+        return t
+    return None
+
+
+def _split_typed(clusters: list[dict[str, Any]],
+                 type_by_folder: dict[str, str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Keep each folder that already is another taxonomy type out of its cluster's merge.
+
+    Folders can share vocabulary (content, design and tools notes all talk about
+    the same tools) and still each be a valid type of their own. Such a folder is
+    marked ``keeps_type`` and is not proposed for the merge. A cluster left with
+    fewer than two folders to merge is returned in the second list.
+    """
+    merge, kept = [], []
+    for c in clusters:
+        merging = 0
+        for f in c["folders"]:
+            own = _own_type(f, type_by_folder)
+            if own and own != c["suggested_type"]:
+                f["keeps_type"] = own
+            else:
+                merging += 1
+        if merging >= 2:
+            merge.append(c)
+        else:
+            c["evidence"] += "; the folders are already their own taxonomy types, so nothing is merged"
+            kept.append(c)
+    return merge, kept
 
 
 def _folder_entry(d: str, by_dir: dict[str, list[str]], p: _Pass) -> dict[str, Any]:
@@ -502,14 +551,16 @@ def _name_clusters(groups: list[dict[str, Any]], found: list[dict[str, Any]],
         type_by_word[t.lower()] = t
         type_by_word[(t[:-1] if t.endswith("s") else t).lower()] = t
     out: list[dict[str, Any]] = []
-    ordered = sorted(groups, key=lambda g: (0 if g["word"].lower() in type_by_word else 1,
-                                             -len(g["folders"]), g["word"]))
+    def type_of(g: dict[str, Any]) -> str | None:
+        return type_by_word.get(g["word"].lower()) or type_by_word.get(g.get("stem", g["word"]).lower())
+
+    ordered = sorted(groups, key=lambda g: (0 if type_of(g) else 1, -len(g["folders"]), g["word"]))
     for g in ordered:
         members = [d for d in g["folders"] if d not in assigned]
         if len(members) < 2:
             continue
         word = g["word"]
-        target = type_by_word.get(word.lower())
+        target = type_of(g)
         if target:
             label = target
             source = f"folder names share the word '{word}', which names a taxonomy type"
@@ -536,14 +587,19 @@ def _name_clusters(groups: list[dict[str, Any]], found: list[dict[str, Any]],
 
 def _name_groups(by_dir: dict[str, list[str]], amap: dict[str, str]) -> list[dict[str, Any]]:
     """Folders (even with one note) whose names share a word, such as ig-teardowns and social-teardowns."""
-    leaf_tokens = {d: {t for t in _tokens(d.rsplit("/", 1)[-1].replace("-", " "), amap) if len(t) >= 4}
-                   for d in by_dir if d and not _hidden(d)}
+    leaf_forms = {d: {t: w for t, w in _token_forms(d.rsplit("/", 1)[-1].replace("-", " "), amap).items()
+                      if len(t) >= 4}
+                  for d in by_dir if d and not _hidden(d)}
     by_token: dict[str, list[str]] = collections.defaultdict(list)
-    for d, toks in leaf_tokens.items():
-        for t in toks:
+    written: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+    for d, forms in leaf_forms.items():
+        for t, w in forms.items():
             by_token[t].append(d)
-    limit = 0.4 * len(leaf_tokens) if len(leaf_tokens) >= 5 else len(leaf_tokens)
-    groups = [{"word": t, "folders": sorted(ds), "notes": sum(len(by_dir[d]) for d in ds)}
+            written[t][w] += 1
+    limit = 0.4 * len(leaf_forms) if len(leaf_forms) >= 5 else len(leaf_forms)
+    # "word" is the most common spelling in the folder names; "stem" is what matched.
+    groups = [{"word": min(written[t].items(), key=lambda kv: (-kv[1], kv[0]))[0], "stem": t,
+               "folders": sorted(ds), "notes": sum(len(by_dir[d]) for d in ds)}
               for t, ds in by_token.items() if 2 <= len(ds) <= limit]
     return sorted(groups, key=lambda g: (-len(g["folders"]), g["word"]))
 
@@ -833,14 +889,22 @@ def _profile(sprawl: dict[str, Any], dumps: list[dict[str, Any]], fm: dict[str, 
     in_cluster = set()
     for c in sprawl["clusters"]:
         target = c["suggested_type"]
+        merged = 0
         for f in c["folders"]:
-            folder_map[f["path"]] = target
+            folder_map[f["path"]] = f.get("keeps_type") or target
             in_cluster.add(f["path"])
+            if not f.get("keeps_type"):
+                merged += f["notes"]
         types.setdefault(target, {"name": target, "folder": target, "notes_covered": 0,
                                   "source": c["suggestion_basis"]})
-        types[target]["notes_covered"] += c["notes"]
+        types[target]["notes_covered"] += merged
         if c["needs_decision"]:
             decisions.append(f"name for the type that merges {', '.join(f['path'] for f in c['folders'])}")
+    for c in sprawl.get("kept_apart", []):
+        for f in c["folders"]:
+            if f.get("keeps_type"):
+                folder_map[f["path"]] = f["keeps_type"]
+                in_cluster.add(f["path"])
     for t, n in fm["types_seen"].items():
         types.setdefault(t, {"name": t, "folder": t, "notes_covered": 0, "source": "frontmatter type values"})
         types[t]["notes_covered"] = max(types[t]["notes_covered"], n)
@@ -981,9 +1045,13 @@ def render_markdown(r: dict[str, Any], *, paths: bool = True) -> str:
         how = (f"similarity {cl['similarity']['mean']}" if cl["similarity"] is not None
                else "folder-name match")
         needs = ", needs a decision" if cl.get("needs_decision") else ""
-        L.append(f"- {', '.join('`' + f['path'] + '`' for f in cl['folders'])}: {cl['notes']} notes, "
-                 f"looks like `{cl['suggested_type']}` ({how}{needs})")
-    if not r["folder_sprawl"]["clusters"]:
+        names = ", ".join(f"`{f['path']}`" + (f" (stays `{f['keeps_type']}`)" if f.get("keeps_type") else "")
+                          for f in cl["folders"])
+        L.append(f"- {names}: {cl['notes']} notes, looks like `{cl['suggested_type']}` ({how}{needs})")
+    for cl in r["folder_sprawl"].get("kept_apart", []):
+        L.append(f"- {', '.join('`' + f['path'] + '`' for f in cl['folders'])}: share vocabulary, but each "
+                 f"folder is already its own taxonomy type; not merged")
+    if not r["folder_sprawl"]["clusters"] and not r["folder_sprawl"].get("kept_apart"):
         L.append("- none found by shared note vocabulary or folder names")
     for g in r["folder_sprawl"]["name_groups"][:15]:
         L.append(f"- folder names share the word `{g['word']}`: {', '.join('`' + f + '`' for f in g['folders'])}")
